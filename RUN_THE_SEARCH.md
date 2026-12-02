@@ -55,7 +55,7 @@ The first start takes a few extra seconds while the fuzzy-search model loads. Th
 
 ## Using the window
 
-- **Search:** type in the box at the top. Results update as you type. Under the box, **Match** switches between **Exact** and **Fuzzy**. For exact search, **Words** chooses **All** or **Any**. For fuzzy search, **On** chooses **Sentence** or **Passage**, and **Cutoff** sets the similarity slider.
+- **Search:** type in the box at the top. Results update as you type. To the right of the box, **Match type** switches between **Exact** and **Fuzzy**. For exact search, **Search includes** chooses **All words** or **Any words**. For fuzzy search, **Match on** chooses **Sentence** or **Passage**, and **Cutoff** sets the similarity slider. **Show 1 result per duplicate group** hides repeated copies.
 - **Every hit or one per group:** the list shows every hit by default. Tick **One per duplicate group** to show only the best-matching comment from each group of copies.
 - **The list (left):** one row per comment. Name, comment ID, page and date come first. Use **Columns and export** to show or hide other columns.
 - **Picking passages:** tick the box at the start of a row, or use **Select** (**All** / **None**). With one or more ticked, the right side shows all of them together, one after another. Clear the selection to go back to browsing one hit at a time with the arrow keys or **Previous** / **Next**.
