@@ -97,12 +97,11 @@ CARD_CSS = """
 .cs-radio fieldset, .cs-radio .wrap, .cs-radio [role=radiogroup]{display:flex !important;flex-direction:row !important;flex-wrap:nowrap !important;gap:4px !important}
 .cs-radio label{padding:2px 8px !important;font-size:13px !important}
 .cs-lbl{font-size:13px;color:#57606a;white-space:nowrap}
-.cs-results{height:calc(100vh - 200px) !important;min-height:460px}
-.cs-left, .cs-right{overflow-y:auto !important}
 .cs-stack, .cs-left, .cs-right{gap:6px !important}
-.cs-right .cs-full{max-height:none !important;height:calc(100vh - 340px);min-height:200px}
+.cs-scroll{max-height:calc(100vh - 230px);min-height:300px;overflow-y:auto;padding-right:4px}
+.cs-scroll .cs-full{max-height:none !important;height:auto !important;min-height:0 !important}
 .cs-table [class*=virtual-table-viewport]{max-height:calc(100vh - 400px) !important;min-height:160px}
-@media (max-width:700px){.cs-search{width:100% !important;min-width:0 !important}.cs-results{height:auto !important}.cs-right .cs-full{height:auto;max-height:70vh}}
+@media (max-width:700px){.cs-search{width:100% !important;min-width:0 !important}.cs-scroll{max-height:70vh;min-height:0}}
 </style>
 """
 
@@ -525,10 +524,12 @@ def make_app(searcher, title: str = "Local comment search"):
                 cards = [detail_html(frame, i, mode, text_by_id, table_meta, sentences_for(frame, i), name_col)
                          for i in picked]
                 body = "".join(card.replace(CARD_CSS, "", 1) for card in cards)
-                return CARD_CSS + body, (
+                return f"{CARD_CSS}<div class='cs-scroll'>{body}</div>", (
                     f"**{len(picked):,} selected.** Clear the selection to browse one hit at a time."
                 )
         detail = detail_html(frame, row, mode, text_by_id, table_meta, sentences_for(frame, row), name_col)
+        if frame is not None and len(frame):
+            detail = f"{CARD_CSS}<div class='cs-scroll'>{detail.replace(CARD_CSS, '', 1)}</div>"
         return detail, position_text(frame, row)
 
     def table_update(all_hits, chosen, selected):
@@ -594,7 +595,7 @@ def make_app(searcher, title: str = "Local comment search"):
             gr.update(value=None),  # a new search clears the Select All / None choice
         )
 
-    with gr.Blocks(title=title, fill_height=True, theme=gr.themes.Glass()) as demo:
+    with gr.Blocks(title=title) as demo:
         gr.HTML(CARD_CSS)
         gr.HTML(
             f"<div class='cs-title'><b>{html.escape(title)}</b> · {n_comments:,} comments · "
@@ -608,7 +609,6 @@ def make_app(searcher, title: str = "Local comment search"):
                         lines=1, max_lines=1, show_label=False, container=False, scale=6, autofocus=True,
                         placeholder='Search, e.g. economic impacts or "public hearing"',
                     )
-                    go = gr.Button("Search", variant="primary", scale=1, min_width=90)
                 status = gr.Markdown()
             with gr.Column(scale=1, min_width=300, elem_classes="cs-settings"):
                 with gr.Row(elem_classes="cs-opts"):
@@ -617,6 +617,7 @@ def make_app(searcher, title: str = "Local comment search"):
                         [("Exact", MATCH_EXACT), ("Fuzzy", MATCH_FUZZY)], value=MATCH_EXACT,
                         show_label=False, container=False, scale=0, min_width=130, elem_classes="cs-radio",
                     )
+                    collapse = gr.Checkbox(value=False, label="Show 1 result per duplicate group", scale=0, min_width=0)
                 with gr.Row(visible=True, elem_classes="cs-opts cs-inline") as exact_row:
                     gr.HTML("<span class='cs-lbl'>Search includes</span>", min_width=0)
                     exact_mode_radio = gr.Radio(
@@ -636,7 +637,6 @@ def make_app(searcher, title: str = "Local comment search"):
                         0.0, 1.0, value=DEFAULT_CUTOFF[LEVEL_SENTENCE], step=0.01,
                         show_label=False, container=False, scale=0, min_width=180,
                     )
-                collapse = gr.Checkbox(value=False, label="Show 1 result per duplicate group", scale=0, min_width=0)
 
         match_state = gr.State(MATCH_EXACT)
         exact_mode_state = gr.State(MODE_ALL)
@@ -700,7 +700,6 @@ def make_app(searcher, title: str = "Local comment search"):
                   exact_mode_state]
         outputs = [status, hits, frame_state, table_columns, hits_state, row_state, detail, position, sort_dd,
                    selected_state, sel_count, strip, search_state, select_radio]
-        go.click(run, inputs=inputs, outputs=outputs)
         query.submit(run, inputs=inputs, outputs=outputs)
         query.change(run, inputs=inputs, outputs=outputs, trigger_mode="always_last")
         collapse.change(run, inputs=inputs, outputs=outputs)
