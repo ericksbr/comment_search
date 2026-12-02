@@ -58,6 +58,9 @@ DEFAULT_SORT_ORDER = {SORT_BEST: "Descending", SORT_SIM: "Descending", SORT_ID: 
 
 # The first column of the list: a tick box for picking passages to view together or export.
 PICK = "Pick"
+# Select all / none for the ticked passages (a radio pair in the list header).
+SELECT_ALL = "All"
+SELECT_NONE = "None"
 EXCEL_TEXT_LIMIT = 32000  # Excel allows 32,767 characters per cell; stay under it.
 
 HOW_TO_PLAIN = (
@@ -66,7 +69,7 @@ HOW_TO_PLAIN = (
     "Fuzzy (by meaning): comments similar in meaning, even without the same words. "
     "Sentence match lists comments with a sentence at or above the cutoff and shades those sentences blue. "
     "Passage match lists comments whose best passage is at or above the cutoff and shades that passage blue. "
-    "Tick Pick in the list to choose passages. With any ticked, the right side shows them together. "
+    "With any passages ticked in the list, the right side shows them together. "
     "Columns and export (top left) saves the ticked passages to Excel. Arrow keys or j / k move through the hits."
 )
 
@@ -87,6 +90,14 @@ CARD_CSS = """
 .cs-table tr.selected td, .cs-table td.selected, .cs-table .selected {background:#e8f1ff !important;box-shadow:none !important;outline:none !important;}
 .cs-position{font-size:13px;color:#57606a;text-align:center;padding-top:8px}
 .cs-strip{font-size:13.5px;padding-left:20px;margin:4px 0;line-height:1.5}
+.cs-search{width:50% !important;flex-grow:0 !important;min-width:300px !important}
+.cs-opts{align-items:center !important;gap:8px !important;flex-wrap:wrap !important}
+.cs-opts > *{flex:0 0 auto !important;width:auto !important;max-width:100% !important}
+.cs-inline{align-items:center !important;flex-wrap:wrap !important;gap:6px !important}
+.cs-radio fieldset, .cs-radio .wrap, .cs-radio [role=radiogroup]{display:flex !important;flex-direction:row !important;flex-wrap:nowrap !important;gap:4px !important}
+.cs-radio label{padding:2px 8px !important;font-size:13px !important}
+.cs-lbl{font-size:13px;color:#57606a;white-space:nowrap}
+@media (max-width:700px){.cs-search{width:100% !important;min-width:0 !important}}
 </style>
 """
 
@@ -108,6 +119,11 @@ KEY_JS = """() => {
 def meta_columns(comments: pd.DataFrame) -> list[str]:
     """Metadata columns from the file (everything except the text and internal columns), in file order."""
     return [c for c in comments.columns if c not in _TABLE_INTERNAL]
+
+
+def _info_icon(text: str) -> str:
+    """A small ⓘ with the text as a hover tip."""
+    return f"<span class='cs-info' title='{html.escape(text, quote=True)}'>ⓘ</span>"
 
 
 def _message(text: str) -> str:
@@ -338,9 +354,7 @@ def position_text(frame, row) -> str:
 def selection_text(frame, ids, name_col: str | None) -> tuple[str, str]:
     """The selection count (Markdown) and the list of selected names for the collapsed table (HTML)."""
     if frame is None or not ids:
-        return "**Nothing selected.** Tick Pick in the list to choose passages.", (
-            "<p class='cs-muted'>Nothing selected. Show the table and tick Pick to choose passages.</p>"
-        )
+        return "**Nothing selected.**", "<p class='cs-muted'>Nothing selected.</p>"
     chosen = set(ids)
     names = []
     for _, r in frame.iterrows():
@@ -526,7 +540,7 @@ def make_app(searcher, title: str = "Local comment search"):
             detail, position = render(None, None, mode)
             count, strip = selection_text(None, [], name_col)
             return ("Type a word or phrase to search.", table_update(None, [], []), None, gr.update(), None, None,
-                    detail, position, keep_sort, [], count, strip, None)
+                    detail, position, keep_sort, [], count, strip, None, gr.update(value=None))
         cutoff = cutoffs.get(level, DEFAULT_CUTOFF[level])
         search_info = {
             "query": query.strip(), "match": match, "exact_mode": exact_mode, "level": level,
@@ -572,44 +586,48 @@ def make_app(searcher, title: str = "Local comment search"):
             count,
             strip,
             search_info,
+            gr.update(value=None),  # a new search clears the Select All / None choice
         )
 
-    with gr.Blocks(title=title, fill_height=True) as demo:
+    with gr.Blocks(title=title, fill_height=True, theme=gr.themes.Ocean()) as demo:
         gr.HTML(CARD_CSS)
         gr.HTML(
             f"<div class='cs-title'><b>{html.escape(title)}</b> · {n_comments:,} comments · "
             "models run locally; no comment text leaves this runtime"
             f"<span class='cs-info' title='{html.escape(HOW_TO_PLAIN, quote=True)}'>ⓘ</span></div>"
         )
-        with gr.Row(equal_height=True):
+        with gr.Row(equal_height=True, elem_classes="cs-search"):
             query = gr.Textbox(
                 lines=1, max_lines=1, show_label=False, container=False, scale=6, autofocus=True,
                 placeholder='Search, e.g. economic impacts or "public hearing"',
             )
             go = gr.Button("Search", variant="primary", scale=1, min_width=90)
-        with gr.Row():
-            exact_btn = gr.Button("Exact words", size="sm", variant="primary", min_width=110)
-            fuzzy_btn = gr.Button("Fuzzy (by meaning)", size="sm", variant="secondary", min_width=150)
-            collapse = gr.Checkbox(value=False, label="One per duplicate group", scale=2)
-        with gr.Row(visible=True) as exact_row:
-            all_btn = gr.Button(EXACT_ALL, size="sm", variant="primary", min_width=110)
-            any_btn = gr.Button(EXACT_ANY, size="sm", variant="secondary", min_width=110)
-            gr.HTML(
-                f"<span class='cs-info' title='{html.escape(EXACT_MODE_INFO, quote=True)}'>ⓘ</span>",
-                min_width=40,
+        with gr.Row(elem_classes="cs-opts"):
+            gr.HTML("<span class='cs-lbl'>Match</span>", min_width=0)
+            match_radio = gr.Radio(
+                [("Exact", MATCH_EXACT), ("Fuzzy", MATCH_FUZZY)], value=MATCH_EXACT,
+                show_label=False, container=False, scale=0, min_width=130, elem_classes="cs-radio",
             )
-        with gr.Row(visible=False) as fuzzy_row:
-            sentence_btn = gr.Button(LEVEL_SENTENCE, size="sm", variant="primary", min_width=120)
-            passage_btn = gr.Button(LEVEL_PASSAGE, size="sm", variant="secondary", min_width=120)
-            gr.HTML(
-                f"<span class='cs-info' title='{html.escape(LEVEL_INFO, quote=True)}'>ⓘ</span>",
-                min_width=40,
-            )
-            gr.Markdown("**Similarity cutoff** (higher = stricter)", min_width=180)
-            similarity = gr.Slider(
-                0.0, 1.0, value=DEFAULT_CUTOFF[LEVEL_SENTENCE], step=0.01,
-                show_label=False, container=False, scale=3,
-            )
+            with gr.Row(visible=True, elem_classes="cs-inline") as exact_row:
+                gr.HTML("<span class='cs-lbl'>Words</span>", min_width=0)
+                exact_mode_radio = gr.Radio(
+                    [("All", EXACT_ALL), ("Any", EXACT_ANY)], value=EXACT_ALL,
+                    show_label=False, container=False, scale=0, min_width=140, elem_classes="cs-radio",
+                )
+                gr.HTML(_info_icon(EXACT_MODE_INFO), min_width=0)
+            with gr.Row(visible=False, elem_classes="cs-inline") as fuzzy_row:
+                gr.HTML("<span class='cs-lbl'>On</span>", min_width=0)
+                level_radio = gr.Radio(
+                    [("Sentence", LEVEL_SENTENCE), ("Passage", LEVEL_PASSAGE)], value=LEVEL_SENTENCE,
+                    show_label=False, container=False, scale=0, min_width=190, elem_classes="cs-radio",
+                )
+                gr.HTML(_info_icon(LEVEL_INFO), min_width=0)
+                gr.HTML("<span class='cs-lbl' title='Higher = stricter'>Cutoff</span>", min_width=0)
+                similarity = gr.Slider(
+                    0.0, 1.0, value=DEFAULT_CUTOFF[LEVEL_SENTENCE], step=0.01,
+                    show_label=False, container=False, scale=0, min_width=180,
+                )
+            collapse = gr.Checkbox(value=False, label="One per duplicate group", scale=0, min_width=0)
         status = gr.Markdown()
 
         match_state = gr.State(MATCH_EXACT)
@@ -630,19 +648,20 @@ def make_app(searcher, title: str = "Local comment search"):
                         export_btn = gr.Button("Export to Excel", size="sm")
                         export_file = gr.File(label="Excel file", interactive=False)
                         export_note = gr.Markdown()
-                    with gr.Row():
+                    with gr.Row(elem_classes="cs-opts"):
+                        gr.HTML("<span class='cs-lbl'>Sort</span>", min_width=0)
                         sort_dd = gr.Dropdown(choices=sort_options(MATCH_EXACT, date_col), value=SORT_BEST,
-                                              label="Sort by", scale=3)
-                        sort_order = gr.Radio(SORT_ORDERS, value="Descending", label="Order", scale=2)
-                    with gr.Row():
-                        select_all_btn = gr.Button("Select all", size="sm")
-                        select_none_btn = gr.Button("Select none", size="sm")
-                        hide_btn = gr.Button("Hide table ◀", size="sm")
+                                              show_label=False, container=False, scale=0, min_width=150)
+                        sort_order = gr.Radio([("▲", "Ascending"), ("▼", "Descending")], value="Descending",
+                                              show_label=False, container=False, scale=0, min_width=90,
+                                              elem_classes="cs-radio")
+                        gr.HTML("<span class='cs-lbl'>Select</span>", min_width=0)
+                        select_radio = gr.Radio([(SELECT_ALL, SELECT_ALL), (SELECT_NONE, SELECT_NONE)], value=None,
+                                                show_label=False, container=False, scale=0, min_width=130,
+                                                elem_classes="cs-radio")
+                        hide_btn = gr.Button("Hide table ◀", size="sm", scale=0, min_width=110)
                     sel_count = gr.Markdown(selection_text(None, [], name_col)[0])
-                    gr.HTML(
-                        f"<div class='cs-muted'>Hits <span class='cs-info' title='{html.escape(SIMILARITY_TIP, quote=True)}'>"
-                        "ⓘ similarity</span> · tick Pick to choose passages</div>"
-                    )
+                    gr.HTML(f"<div class='cs-muted'>Hits {_info_icon(SIMILARITY_TIP)}</div>")
                     hits = gr.Dataframe(
                         value=empty_view,
                         datatype=table_datatypes(empty_view),
@@ -653,20 +672,18 @@ def make_app(searcher, title: str = "Local comment search"):
                         max_height=520,
                         elem_classes="cs-table",
                     )
-                    with gr.Row():
-                        prev_btn = gr.Button("◀ Previous", size="sm")
+                    with gr.Row(elem_classes="cs-opts"):
+                        prev_btn = gr.Button("◀", size="sm", scale=0, min_width=0)
                         position = gr.Markdown("", elem_classes="cs-position")
-                        next_btn = gr.Button("Next ▶", size="sm")
+                        next_btn = gr.Button("▶", size="sm", scale=0, min_width=0)
                 with gr.Column(visible=False) as strip_panel:
                     strip = gr.HTML(selection_text(None, [], name_col)[1])
                     show_btn = gr.Button("▶ Show table", size="sm")
             with gr.Column(scale=3):
-                with gr.Row():
-                    show_mode = gr.Radio(SHOW_MODES, value="Passage", show_label=False, container=False, scale=5)
-                    gr.HTML(
-                        f"<span class='cs-info' title='{html.escape(SHOW_MODE_INFO, quote=True)}'>ⓘ</span>",
-                        min_width=40,
-                    )
+                with gr.Row(elem_classes="cs-opts"):
+                    show_mode = gr.Radio(SHOW_MODES, value="Passage", show_label=False, container=False,
+                                         scale=0, min_width=190, elem_classes="cs-radio")
+                    gr.HTML(_info_icon(SHOW_MODE_INFO), min_width=0)
                 detail = gr.HTML(value=_message("Click a row in the table to see the comment here."))
 
         with gr.Accordion("Compare the two exact-match engines (developer check)", open=False):
@@ -676,50 +693,26 @@ def make_app(searcher, title: str = "Local comment search"):
         inputs = [query, match_state, cutoffs_state, level_state, collapse, show_mode, sort_dd, sort_order,
                   exact_mode_state]
         outputs = [status, hits, frame_state, table_columns, hits_state, row_state, detail, position, sort_dd,
-                   selected_state, sel_count, strip, search_state]
+                   selected_state, sel_count, strip, search_state, select_radio]
         go.click(run, inputs=inputs, outputs=outputs)
         query.submit(run, inputs=inputs, outputs=outputs)
         query.change(run, inputs=inputs, outputs=outputs, trigger_mode="always_last")
         collapse.change(run, inputs=inputs, outputs=outputs)
 
-        def set_match(choice):
+        def on_match(choice):
+            """Exact or fuzzy: shows only the options that apply to that match type."""
             is_fuzzy = choice == MATCH_FUZZY
-            return (
-                choice,
-                gr.update(variant="secondary" if is_fuzzy else "primary"),
-                gr.update(variant="primary" if is_fuzzy else "secondary"),
-                gr.update(visible=is_fuzzy),
-                gr.update(visible=not is_fuzzy),
-            )
+            return choice, gr.update(visible=not is_fuzzy), gr.update(visible=is_fuzzy)
 
-        match_outputs = [match_state, exact_btn, fuzzy_btn, fuzzy_row, exact_row]
+        match_outputs = [match_state, exact_row, fuzzy_row]
+        match_radio.input(on_match, [match_radio], match_outputs).then(run, inputs, outputs)
+        exact_mode_radio.input(exact_mode_for, [exact_mode_radio], [exact_mode_state]).then(run, inputs, outputs)
 
-        def set_exact_mode(label):
-            is_all = label == EXACT_ALL
-            return (
-                exact_mode_for(label),
-                gr.update(variant="primary" if is_all else "secondary"),
-                gr.update(variant="secondary" if is_all else "primary"),
-            )
+        def on_level(choice, cutoffs):
+            """Sentence or passage: each level keeps its own cutoff, shown on the slider."""
+            return choice, gr.update(value=cutoffs.get(choice, DEFAULT_CUTOFF[choice]))
 
-        exact_mode_outputs = [exact_mode_state, all_btn, any_btn]
-        all_btn.click(lambda: set_exact_mode(EXACT_ALL), None, exact_mode_outputs).then(run, inputs, outputs)
-        any_btn.click(lambda: set_exact_mode(EXACT_ANY), None, exact_mode_outputs).then(run, inputs, outputs)
-        exact_btn.click(lambda: set_match(MATCH_EXACT), None, match_outputs).then(run, inputs, outputs)
-        fuzzy_btn.click(lambda: set_match(MATCH_FUZZY), None, match_outputs).then(run, inputs, outputs)
-
-        def set_level(choice, cutoffs):
-            is_sentence = choice == LEVEL_SENTENCE
-            return (
-                choice,
-                gr.update(variant="primary" if is_sentence else "secondary"),
-                gr.update(variant="secondary" if is_sentence else "primary"),
-                gr.update(value=cutoffs.get(choice, DEFAULT_CUTOFF[choice])),
-            )
-
-        level_outputs = [level_state, sentence_btn, passage_btn, similarity]
-        sentence_btn.click(lambda c: set_level(LEVEL_SENTENCE, c), [cutoffs_state], level_outputs).then(run, inputs, outputs)
-        passage_btn.click(lambda c: set_level(LEVEL_PASSAGE, c), [cutoffs_state], level_outputs).then(run, inputs, outputs)
+        level_radio.input(on_level, [level_radio, cutoffs_state], [level_state, similarity]).then(run, inputs, outputs)
 
         def on_cutoff(value, cutoffs, level):
             return {**cutoffs, level: float(value)}
@@ -751,7 +744,7 @@ def make_app(searcher, title: str = "Local comment search"):
         sort_inputs = [sort_dd, sort_order, frame_state, table_columns, selected_state, show_mode]
         sort_dd.change(on_sort_key, [sort_dd, frame_state, table_columns, selected_state, show_mode],
                        sort_outputs + [sort_order])
-        sort_order.change(on_sort, sort_inputs, sort_outputs)
+        sort_order.input(on_sort, sort_inputs, sort_outputs)
 
         def on_select(evt: gr.SelectData, frame, mode, selected):
             if evt.index[1] == 0:  # a tick in the Pick column: handled by the input event below
@@ -774,15 +767,13 @@ def make_app(searcher, title: str = "Local comment search"):
 
         select_outputs = [selected_state, hits, sel_count, strip, detail, position]
 
-        def on_select_all(frame, all_hits, chosen, mode, row):
-            ids = [] if frame is None else list(frame["comment_id"])
+        def on_select_choice(choice, frame, all_hits, chosen, mode, row):
+            """All ticks every hit in the list; None clears the ticks."""
+            ids = [] if choice != SELECT_ALL or frame is None else list(frame["comment_id"])
             return apply_selection(ids, frame, all_hits, chosen, mode, row)
 
-        def on_select_none(frame, all_hits, chosen, mode, row):
-            return apply_selection([], frame, all_hits, chosen, mode, row)
-
-        select_all_btn.click(on_select_all, [frame_state, hits_state, table_columns, show_mode, row_state], select_outputs)
-        select_none_btn.click(on_select_none, [frame_state, hits_state, table_columns, show_mode, row_state], select_outputs)
+        select_radio.input(on_select_choice, [select_radio, frame_state, hits_state, table_columns, show_mode, row_state],
+                           select_outputs)
         hits.select(on_select, [frame_state, show_mode, selected_state], [row_state, detail, position])
         hits.input(on_pick, [hits, frame_state, show_mode, row_state],
                    [selected_state, sel_count, strip, detail, position])
